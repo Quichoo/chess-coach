@@ -47,10 +47,7 @@ export function useChessAnalysis() {
 
   // Initialize the worker
   useEffect(() => {
-    const worker = new Worker(
-      new URL('/stockfish/worker.js', import.meta.url),
-      { type: 'module' }
-    );
+    const worker = new Worker('/stockfish/worker.js', { type: 'module' });
     
     workerRef.current = worker;
     
