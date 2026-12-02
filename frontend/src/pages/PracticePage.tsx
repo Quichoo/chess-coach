@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Chess } from "chess.js";
 
 import PracticeBoard from "../components/PracticeBoard";
 import MoveHistory from "../components/MoveHistory";
 import CoachChat from "../components/CoachChat";
 import LessonSelector from "../components/LessonSelector";
+import AnalysisPanel from "../components/AnalysisPanel";
 
 import {
   createOpeningLesson,
@@ -13,9 +15,15 @@ import {
 
 import type { LearnerColor, PracticeSelection } from "../data/openings";
 
-import useOpeningPractice from "../hooks/useOpeningPractice";
+import  useOpeningPractice  from "../hooks/useOpeningPractice";
 import type { OffLineAttempt } from "../hooks/useOpeningPractice";
-import useMoveCoach from "../hooks/useMoveCoach";
+import  useMoveCoach  from "../hooks/useMoveCoach";
+import { useChessAnalysis } from "../hooks/useChessAnalysis";
+import { useMoveEvaluation } from "../hooks/useMoveEvaluation";
+import { useTacticalAnalysis } from "../hooks/useTacticalAnalysis";
+import { useCoaching } from "../hooks/useCoaching";
+
+import { createCoachingContext } from "../utils/coachingContext";
 
 import "./PracticePage.css";
 
@@ -59,8 +67,78 @@ function PracticeSession({
   );
 
   const opponentAllowed = useRef(false);
+  const handleMovePlayedRef = useRef<
+    ((fenBefore: string, moveUci: string, playerColor: "w" | "b") => void) | null
+  >(null);
 
   const canOpponentMove = useCallback(() => opponentAllowed.current, []);
+
+  
+  const { analysis, isReady, analyze } = useChessAnalysis();
+  const moveEvaluation = useMoveEvaluation();
+  const tacticalAnalysis = useTacticalAnalysis();
+  const coaching = useCoaching();
+
+  const handleMovePlayed = useCallback(
+    async (
+      fenBefore: string,
+      moveUci: string,
+      playerColor: "w" | "b",
+    ) => {
+      const game = new Chess(fenBefore);
+
+      const move = game.move({
+        from: moveUci.slice(0, 2),
+        to: moveUci.slice(2, 4),
+        promotion: moveUci.length === 5 ? moveUci[4] : undefined,
+      });
+
+      if (!move) return;
+
+      const fenAfter = game.fen();
+
+      try {
+        // Tactical analysis already performs move evaluation.
+        const {
+          insights,
+          moveEvaluation: moveEval,
+        } = await tacticalAnalysis.generateInsights(
+          fenBefore,
+          moveUci,
+          playerColor,
+        );
+
+        if (!moveEval || !coaching.isReady) return;
+
+        const context = createCoachingContext({
+          moveNumber: Number(fenBefore.split(" ")[5]),
+          playerColor,
+          playedMoveSan: move.san,
+          playedMoveUci: moveUci,
+          moveEvaluation: moveEval,
+          tacticalInsights: insights,
+          fenBefore,
+          fenAfter,
+          isCheck: game.isCheck(),
+        });
+
+        await coaching.requestExplanation(context);
+      } catch (error) {
+        console.error("Move coaching failed:", error);
+      }
+    },
+    [tacticalAnalysis, coaching],
+  );
+
+  useEffect(() => {
+    handleMovePlayedRef.current = (fenBefore, moveUci, playerColor) => {
+      void handleMovePlayed(fenBefore, moveUci, playerColor);
+    };
+
+    return () => {
+      handleMovePlayedRef.current = null;
+    };
+  }, [handleMovePlayed]);
 
   const {
     position,
@@ -73,7 +151,13 @@ function PracticeSession({
     handleDrop,
     showHint,
     revealMove,
-  } = useOpeningPractice(lesson, canOpponentMove);
+  } = useOpeningPractice(
+    lesson,
+    canOpponentMove,
+    (fenBefore, moveUci, playerColor) => {
+      handleMovePlayedRef.current?.(fenBefore, moveUci, playerColor);
+    },
+  );
 
   const coach = useMoveCoach(lesson, moves);
 
@@ -100,11 +184,8 @@ function PracticeSession({
   }, [waitingForCoach, coach.error]);
 
   const blockLearnerMoves = waitingForCoach || Boolean(coach.error);
-
   const boardDisabled = blockLearnerMoves || isComplete || !isLearnerTurn;
-
   const questionDisabled = blockLearnerMoves || (!isComplete && !isLearnerTurn);
-
   const lessonFinished = isComplete && !waitingForCoach && !coach.error;
 
   const sessionChangeDisabled =
@@ -113,7 +194,6 @@ function PracticeSession({
     (coach.hasPendingMoves && !coach.error);
 
   const learnerName = learnerColor === "w" ? "White" : "Black";
-
   const totalMoves = lesson.moves.length;
   const playedMoves = Math.min(moves.length, totalMoves);
 
@@ -122,18 +202,14 @@ function PracticeSession({
   }
 
   function selectLine(nextLineId: string) {
-    if (nextLineId === selection.line.id || !canChangeSession()) {
-      return;
-    }
+    if (nextLineId === selection.line.id || !canChangeSession()) return;
 
     opponentAllowed.current = false;
     onSelectLine(nextLineId);
   }
 
   function changeSide(color: LearnerColor) {
-    if (color === learnerColor || !canChangeSession()) {
-      return;
-    }
+    if (color === learnerColor || !canChangeSession()) return;
 
     opponentAllowed.current = false;
     onChangeSide(color);
@@ -165,9 +241,7 @@ function PracticeSession({
     try {
       const sent = await coach.explainOffLineAttempt(attemptToExplain);
 
-      if (sent) {
-        setExplainedAttempt(attemptToExplain);
-      }
+      if (sent) setExplainedAttempt(attemptToExplain);
     } finally {
       setExplainingAttempt(null);
     }
@@ -190,12 +264,10 @@ function PracticeSession({
 
         <div className="practice-heading-row">
           <h1>{lesson.name}</h1>
-
           <span className="practice-badge">Playing {learnerName}</span>
         </div>
 
         <p className="practice-variation">{lesson.variation}</p>
-
         <p className="practice-description">{lesson.description}</p>
 
         <LessonSelector
@@ -204,11 +276,7 @@ function PracticeSession({
           onSelectLine={selectLine}
         />
 
-        <div
-          className="practice-actions"
-          role="group"
-          aria-label="Choose your side"
-        >
+        <div className="practice-actions" role="group" aria-label="Choose your side">
           <button
             type="button"
             className={`practice-button ${
@@ -245,10 +313,7 @@ function PracticeSession({
         <div className="practice-progress">
           <div className="practice-progress-heading">
             <label htmlFor="lesson-progress">Moves played</label>
-
-            <span>
-              {playedMoves} / {totalMoves}
-            </span>
+            <span>{playedMoves} / {totalMoves}</span>
           </div>
 
           <progress
@@ -260,15 +325,12 @@ function PracticeSession({
             {playedMoves} of {totalMoves}
           </progress>
 
-          <p id="lesson-progress-note">Includes White’s and Black’s moves.</p>
+          <p id="lesson-progress-note">Includes White's and Black's moves.</p>
         </div>
       </header>
 
       <div className="practice-layout">
-        <section
-          className="practice-board-panel"
-          aria-label="Board and lesson controls"
-        >
+        <section className="practice-board-panel" aria-label="Board and lesson controls">
           <p className="practice-status" role="status">
             <span
               className={`practice-status-dot${
@@ -276,7 +338,6 @@ function PracticeSession({
               }`}
               aria-hidden="true"
             />
-
             {displayStatus}
           </p>
 
@@ -286,17 +347,9 @@ function PracticeSession({
               learnerColor={learnerColor}
               disabled={boardDisabled}
               onPieceDrop={(args) => {
-                // The ref-based check also covers the brief interval
-                // before React renders a newly started request.
-                if (boardDisabled || !coach.canReset()) {
-                  return false;
-                }
+                if (boardDisabled || !coach.canReset()) return false;
 
                 const accepted = handleDrop(args);
-
-                if (accepted) {
-                  opponentAllowed.current = false;
-                }
 
                 return accepted;
               }}
@@ -312,9 +365,7 @@ function PracticeSession({
               <button
                 type="button"
                 className="practice-button practice-button--secondary"
-                onClick={() => {
-                  void askCoachWhy();
-                }}
+                onClick={() => void askCoachWhy()}
                 disabled={boardDisabled || currentAttemptExplained}
               >
                 {explainingOffLineMove
@@ -364,12 +415,12 @@ function PracticeSession({
               <h2>Lesson complete!</h2>
 
               <p>
-                You completed “{selection.line.name}” as {learnerName}.
+                You completed "{selection.line.name}" as {learnerName}.
               </p>
 
               <p>
                 Practice again to recall the ideas, or switch sides to
-                understand the other player’s decisions.
+                understand the other player's decisions.
               </p>
 
               <button
@@ -387,6 +438,30 @@ function PracticeSession({
         </section>
 
         <aside className="practice-sidebar" aria-label="Lesson companion">
+          <AnalysisPanel
+            analysis={analysis}
+            isReady={isReady}
+            onAnalyze={analyze}
+            currentFen={position}
+            moveEvaluation={moveEvaluation.currentEvaluation}
+            isEvaluating={moveEvaluation.isEvaluating}
+            evaluationError={moveEvaluation.evaluationError}
+            tacticalInsights={tacticalAnalysis.currentInsights}
+            isAnalyzing={tacticalAnalysis.isAnalyzing}
+            analysisError={tacticalAnalysis.analysisError}
+            coachingResponse={coaching.currentResponse}
+            isCoachingLoading={coaching.isLoading}
+            coachingError={coaching.error}
+            onAskCoaching={(question) => {
+              if (coaching.currentResponse?.context) {
+                coaching
+                  .askFollowUp(question, coaching.currentResponse.context)
+                  .catch(() => {});
+              }
+            }}
+            onClearCoaching={coaching.clearCoaching}
+          />
+
           <CoachChat
             data={coach.data}
             status={coach.status}

@@ -32,6 +32,7 @@ const allowOpponentByDefault = () => true;
 export default function useOpeningPractice(
   lesson: OpeningLesson,
   canOpponentMove: () => boolean = allowOpponentByDefault,
+  onMovePlayed?: (fenBefore: string, moveUci: string, playerColor: 'w' | 'b') => void,
 ) {
   const [moves, setMoves] = useState<string[]>([]);
   const [feedback, setFeedback] = useState("");
@@ -136,9 +137,17 @@ export default function useOpeningPractice(
 
       return false;
     }
-
+    // Capture position before move for evaluation
+    const fenBefore = game.fen();
+    const moveUci = playedMove.from + playedMove.to + (playedMove.promotion || '');
+    
     setMoves(nextGame.history());
     setFeedback("");
+
+    // Notify about move played for evaluation
+    if (onMovePlayed) {
+      onMovePlayed(fenBefore, moveUci, lesson.learnerColor);
+    }
 
     return true;
   }
