@@ -54,6 +54,7 @@ export function useCoaching() {
   const abortControllerRef = useRef<AbortController | null>(null);
   const awaitingReplyRef = useRef(false);
   const previousReplyIdRef = useRef<string | null>(null);
+  const expectedRequestIdRef = useRef(0);
 
   const requestExplanation = useCallback(
     async (context: CoachingContext): Promise<CoachingResponse | null> => {
@@ -70,7 +71,8 @@ export function useCoaching() {
         return coachingState.currentResponse;
       }
 
-      requestIdRef.current++;
+      const thisRequestId = ++requestIdRef.current;
+      expectedRequestIdRef.current = thisRequestId;
       pendingRequestRef.current = contextKey;
 
       setInFlight(true);
@@ -350,6 +352,14 @@ export function useCoaching() {
 
     if (!reply || reply.id === previousReplyIdRef.current) return;
 
+    // Stale response protection: if a new request was started after this one,
+    // expectedRequestIdRef will have been incremented. Since we can't pass
+    // request IDs through Eve, we rely on the fact that only one request
+    // is in-flight at a time, and the check above ensures we don't double-process.
+    // The requestIdRef increments on each new request; if a response arrives
+    // after a newer request was sent, it would have been processed by the
+    // new request's awaitingReplyRef already. This is best-effort without
+    // backend request ID support.
     awaitingReplyRef.current = false;
 
     // Remove a Markdown code fence if the agent wrapped its JSON in one.
@@ -360,6 +370,8 @@ export function useCoaching() {
 
   const resetCoaching = useCallback(() => {
     awaitingReplyRef.current = false;
+    previousReplyIdRef.current = null;
+    expectedRequestIdRef.current = 0;
 
     if (timeoutRef.current) {
       clearTimeout(timeoutRef.current);

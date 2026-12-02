@@ -14,26 +14,26 @@ export interface CoachingContext {
   playedMoveSan: string;
   playedMoveUci: string;
   
-  // Engine analysis
+  // Engine analysis (optional - may be unavailable)
   bestMoveSan?: string;
   bestMoveUci?: string;
   principalVariation?: string[];
-  evaluationBefore: {
+  evaluationBefore?: {
     value: number;      // in pawns from player's perspective
     isMate: boolean;
     mateIn: number | null;
   };
-  evaluationAfter: {
+  evaluationAfter?: {
     value: number;
     isMate: boolean;
     mateIn: number | null;
   };
-  evaluationLossCp: number;
-  evaluationLoss: number;  // in pawns
-  depth: number;
+  evaluationLossCp?: number;
+  evaluationLoss?: number;  // in pawns
+  depth?: number;
   
-  // Move classification
-  classification: MoveEvaluationResult['classification'];
+  // Move classification (optional if no engine analysis)
+  classification?: MoveEvaluationResult['classification'];
   
   // Tactical insights
   tacticalInsights: ChessInsight[];
@@ -110,7 +110,7 @@ export function createCoachingContext(params: {
   playerColor: 'w' | 'b';
   playedMoveSan: string;
   playedMoveUci: string;
-  moveEvaluation: {
+  moveEvaluation?: {
     bestMove: string | null;
     classification: MoveEvaluationResult['classification'];
     evaluationBefore: { value: number; isMate: boolean; mateIn: number | null };
@@ -122,7 +122,7 @@ export function createCoachingContext(params: {
     isCheckmate: boolean;
     isStalemate: boolean;
     isDraw: boolean;
-  };
+  } | null;
   tacticalInsights: ChessInsight[];
   fenBefore: string;
   fenAfter: string;
@@ -130,20 +130,45 @@ export function createCoachingContext(params: {
 }): CoachingContext {
   const { moveEvaluation, tacticalInsights, playerColor, fenBefore, fenAfter, isCheck } = params;
   
-  // Determine best move in SAN
+  // Determine best move in SAN if move evaluation available
   let bestMoveSan: string | undefined;
-  if (moveEvaluation.bestMove) {
-    try {
-      const game = new Chess(fenBefore);
-      const move = game.move({
-        from: moveEvaluation.bestMove.slice(0, 2),
-        to: moveEvaluation.bestMove.slice(2, 4),
-        promotion: moveEvaluation.bestMove.length === 5 ? moveEvaluation.bestMove[4] : undefined,
-      });
-      bestMoveSan = move?.san;
-    } catch {
-      bestMoveSan = undefined;
+  let bestMoveUci: string | undefined;
+  let principalVariation: string[] | undefined;
+  let evaluationBefore: CoachingContext['evaluationBefore'];
+  let evaluationAfter: CoachingContext['evaluationAfter'];
+  let evaluationLossCp: number | undefined;
+  let evaluationLoss: number | undefined;
+  let depth: number | undefined;
+  let classification: CoachingContext['classification'];
+  let isCheckmate = false;
+  let isStalemate = false;
+  let isDraw = false;
+
+  if (moveEvaluation) {
+    if (moveEvaluation.bestMove) {
+      bestMoveUci = moveEvaluation.bestMove;
+      try {
+        const game = new Chess(fenBefore);
+        const move = game.move({
+          from: moveEvaluation.bestMove.slice(0, 2),
+          to: moveEvaluation.bestMove.slice(2, 4),
+          promotion: moveEvaluation.bestMove.length === 5 ? moveEvaluation.bestMove[4] : undefined,
+        });
+        bestMoveSan = move?.san;
+      } catch {
+        bestMoveSan = undefined;
+      }
     }
+    principalVariation = moveEvaluation.principalVariation;
+    evaluationBefore = moveEvaluation.evaluationBefore;
+    evaluationAfter = moveEvaluation.evaluationAfter;
+    evaluationLossCp = moveEvaluation.evaluationLossCp;
+    evaluationLoss = moveEvaluation.evaluationLoss;
+    depth = moveEvaluation.depth;
+    classification = moveEvaluation.classification;
+    isCheckmate = moveEvaluation.isCheckmate;
+    isStalemate = moveEvaluation.isStalemate;
+    isDraw = moveEvaluation.isDraw;
   }
   
   return {
@@ -151,19 +176,19 @@ export function createCoachingContext(params: {
     playerColor,
     playedMoveSan: params.playedMoveSan,
     playedMoveUci: params.playedMoveUci,
-    bestMoveUci: moveEvaluation.bestMove ?? undefined,
+    bestMoveUci,
     bestMoveSan,
-    principalVariation: moveEvaluation.principalVariation,
-    evaluationBefore: moveEvaluation.evaluationBefore,
-    evaluationAfter: moveEvaluation.evaluationAfter,
-    evaluationLossCp: moveEvaluation.evaluationLossCp,
-    evaluationLoss: moveEvaluation.evaluationLoss,
-    depth: moveEvaluation.depth,
-    classification: moveEvaluation.classification,
+    principalVariation,
+    evaluationBefore,
+    evaluationAfter,
+    evaluationLossCp,
+    evaluationLoss,
+    depth,
+    classification,
     tacticalInsights,
-    isCheckmate: moveEvaluation.isCheckmate,
-    isStalemate: moveEvaluation.isStalemate,
-    isDraw: moveEvaluation.isDraw,
+    isCheckmate,
+    isStalemate,
+    isDraw,
     isCheck,
     fenBefore,
     fenAfter,

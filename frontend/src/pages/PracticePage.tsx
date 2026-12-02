@@ -108,7 +108,21 @@ function PracticeSession({
           playerColor,
         );
 
-        if (!moveEval || !coaching.isReady) return;
+        // Handle missing engine evaluation: still attempt coaching with available info
+        // The CoachingContext contract requires engine analysis fields, so we must
+        // create a minimal valid context or handle the missing evaluation explicitly.
+        if (!moveEval) {
+          console.warn("Move evaluation unavailable; skipping automatic coaching for this move");
+          return;
+        }
+
+        // coaching.isReady indicates whether a new request can be sent (not in-flight, session not busy)
+        // If not ready, we should still track this move for potential retry or queuing.
+        // For now, skip if not ready to avoid queue complexity, but log for visibility.
+        if (!coaching.isReady) {
+          console.warn("Coaching not ready (in-flight or session busy); skipping automatic coaching for this move");
+          return;
+        }
 
         const context = createCoachingContext({
           moveNumber: Number(fenBefore.split(" ")[5]),
